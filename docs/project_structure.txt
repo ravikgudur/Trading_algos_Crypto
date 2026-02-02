@@ -1,0 +1,2103 @@
+--- Folder Structure ---
+[.vscode]
+    └── settings.json
+[app]
+    ├── run_backtest.py
+    └── run_live_meta.py
+[configs]
+    └── strategies.yaml
+[data]
+    ├── binanace_stream_adapter.py
+    ├── binance_OHLCV.py
+    ├── binance_ws_data_provider.py
+    ├── binance_ws_data_provider_1.py
+    ├── cryptodatadownloader.py
+    ├── CSVdata_provider.py
+    ├── data_provider.py
+    ├── download_binance.py
+    ├── download_coinbase.py
+    ├── download_yahoo.py
+    ├── feature_engineering.py
+    ├── loader.py
+    ├── sample_data_format.md
+    ├── trainingdata_prep.py
+    ├── validators.py
+    ├── yfinance_dataprovider.py
+    └── [__pycache__]
+        ├── binance_ws_data_provider_1.cpython-39.pyc
+        ├── data_provider.cpython-39.pyc
+        ├── feature_engineering.cpython-39.pyc
+        └── loader.cpython-39.pyc
+[docker]
+[docs]
+    └── .project_structure_ignore
+[domain]
+    ├── generic_trading_script.py
+    ├── instruments.py
+    ├── market_state.py
+    ├── orders.py
+    ├── positions.py
+    └── [__pycache__]
+        ├── instruments.cpython-39.pyc
+        ├── market_state.cpython-39.pyc
+        ├── orders.cpython-39.pyc
+        └── positions.cpython-39.pyc
+[engine]
+    ├── backtest_engine.py
+    ├── config.py
+    ├── engine_base.py
+    ├── facade.py
+    ├── live_engine.py
+    └── [__pycache__]
+        ├── backtest_engine.cpython-39.pyc
+        ├── config.cpython-39.pyc
+        └── engine_base.cpython-39.pyc
+[execution]
+    ├── execution_engine.py
+    ├── risk_manager.py
+    └── [__pycache__]
+        ├── execution_engine.cpython-39.pyc
+        └── risk_manager.cpython-39.pyc
+[ml_training]
+    └── train_momentum_model.py
+[models]
+    ├── base.py
+    ├── loaders.py
+    ├── sklearn_wrappers.py
+    └── [__pycache__]
+        ├── base.cpython-39.pyc
+        └── sklearn_wrappers.cpython-39.pyc
+[strategies]
+    ├── base.py
+    ├── meanreversion.py
+    ├── metaregime.py
+    ├── ML_meanreversion.py
+    ├── ML_momentum.py
+    ├── momentum.py
+    └── [__pycache__]
+        ├── base.cpython-39.pyc
+        ├── meanreversion.cpython-39.pyc
+        ├── metaregime.cpython-39.pyc
+        ├── ML_meanreversion.cpython-39.pyc
+        └── momentum.cpython-39.pyc
+[tests]
+    └── test_strategies.py
+
+--- File Contents ---
+
+--- File: .vscode\settings.json ---
+{
+    "editor.formatOnPaste": true,
+    "editor.defaultFormatter": "ms-python.black-formatter",
+    "editor.formatOnType": true,
+    "notebook.formatOnCellExecution": true,
+    "notebook.formatOnSave.enabled": true,
+    "editor.fontSize": 12,
+    "editor.formatOnSave": true,
+    "files.autoSave": "onFocusChange",
+    "editor.fontFamily": "Fira Code iScript",
+    "editor.wordWrap": "on"
+}
+
+--- File: app\run_backtest.py ---
+import logging
+
+import yaml
+
+from data.loader import load_price_data  # your OHLCV loader
+from domain.positions import Portfolio
+from engine.backtest_engine import BacktestEngine
+from engine.config import build_meta_strategy, load_strategy_config
+from execution.execution_engine import ExecutionEngine
+from execution.risk_manager import RiskManager
+
+logging.basicConfig(level=logging.INFO)
+
+
+def main():
+    # 1. Load config and build meta-strategy
+    config = load_strategy_config("configs/strategies.yaml")
+
+    strategy = build_meta_strategy(config)
+
+    # 2. Risk + execution
+    risk_manager = RiskManager(max_position_size=0.1)
+    execution_engine = ExecutionEngine()
+
+    # 3. Engine
+    engine = BacktestEngine(strategy, risk_manager, execution_engine)
+
+    # 4. Portfolio
+    portfolio = Portfolio(cash=100_000)
+
+    # 5. Historical data
+    df = load_price_data("BTC-USD")
+
+    # 6. Run backtest
+    final_portfolio = engine.run(df, portfolio)
+
+    print("Final portfolio:", final_portfolio)
+    print("Final value:", final_portfolio.cash)
+
+
+if __name__ == "__main__":
+    main()
+
+
+--- File: app\run_live_meta.py ---
+import logging
+
+from data.binanace_stream_adapter import stream_snapshots_from_binance
+from data.binance_ws_data_provider_1 import BinanceUSWebsocketDataProvider
+from domain.positions import Portfolio
+from engine.config import build_meta_strategy, load_strategy_config
+from engine.live_engine import LiveTradingEngine
+from execution.execution_engine import ExecutionEngine
+from execution.risk_manager import RiskManager
+
+logging.basicConfig(level=logging.INFO)
+
+
+def main():
+    # 1. Load config and build meta-strategy
+    config = load_strategy_config("trading_system/configs/strategies.yaml")
+    strategy = build_meta_strategy(config)
+
+    # 2. Risk + execution
+    risk_manager = RiskManager(max_position_size=0.1)
+    execution_engine = ExecutionEngine()
+
+    # 3. Engine
+    engine = LiveTradingEngine(strategy, risk_manager, execution_engine)
+
+    # 4. Portfolio
+    portfolio = Portfolio(cash=100_000)
+
+    # 5. Data provider
+    data_provider = BinanceUSWebsocketDataProvider(
+        symbols=["BTCUSDT", "ETHUSDT"], interval="1m"
+    )
+
+    snapshot_stream = stream_snapshots_from_binance(data_provider.stream_market_data())
+
+    # 6. Run live meta-strategy
+    final_portfolio = engine.run(snapshot_stream, portfolio)
+
+    print("Final portfolio:", final_portfolio)
+    print("Final cash:", final_portfolio.cash)
+
+
+if __name__ == "__main__":
+    main()
+
+
+--- File: configs\strategies.yaml ---
+momentum:
+  threshold: 0.0
+  notional: 1000
+
+mean_rev:
+  z_entry: 2.0
+  z_exit: 0.5
+  notional: 1000
+
+ML_mean_rev:
+  model_path: models/mean_rev_rf.pkl
+  feature_names:
+    - mom
+    - vol
+  min_score: 0.1
+  notional: 1000
+
+regime_model:
+  model_path: models/regime_classifier.pkl
+  feature_names:
+    - mom
+    - vol
+    - volatility
+  threshold: 0.5
+  notional: 1000
+
+meta_strategy:
+  active_strategies:
+    - momentum
+    - mean_rev
+    - ML_mean_rev
+  default_strategy: momentum
+
+--- File: data\binanace_stream_adapter.py ---
+from typing import Dict, Iterable
+
+import pandas as pd
+
+from data.feature_engineering import compute_features
+from domain.market_state import MarketSnapshot
+
+
+def stream_snapshots_from_binance(
+    raw_stream: Iterable[Dict],
+) -> Iterable[MarketSnapshot]:
+    """
+    raw_stream: yields dicts like {"symbol": "BTCUSDT", "timestamp": ..., "close": ..., ...}
+    We accumulate into a DataFrame and compute features on the fly.
+    """
+    history = []
+
+    for tick in raw_stream:
+        history.append(tick)
+        if len(history) < 100:
+            continue  # wait for enough history
+
+        df = pd.DataFrame(history).set_index("timestamp")
+        features = compute_features(df)
+
+        snapshot = MarketSnapshot.from_live_tick(df, features)
+        yield snapshot
+
+
+--- File: data\binance_OHLCV.py ---
+import pandas as pd
+import requests
+
+
+def download_binance_ohlcv(
+    symbol: str,
+    interval: str = "1m",
+    start_str: str = None,
+    end_str: str = None,
+    limit: int = 1000,
+) -> pd.DataFrame:
+    """
+    Downloads historical OHLCV data from Binance.
+
+    Returns DataFrame with:
+    ['open', 'high', 'low', 'close', 'volume']
+    indexed by timestamp.
+    """
+
+    base_url = "https://api.binance.com/api/v3/klines"
+    params = {
+        "symbol": symbol.upper(),
+        "interval": interval,
+        "limit": limit,
+    }
+
+    if start_str:
+        params["startTime"] = int(pd.to_datetime(start_str).timestamp() * 1000)
+    if end_str:
+        params["endTime"] = int(pd.to_datetime(end_str).timestamp() * 1000)
+
+    response = requests.get(base_url, params=params)
+
+    # --- Error handling ---
+    if response.status_code != 200:
+        raise RuntimeError(f"Binance API error: {response.text}")
+
+    data = response.json()
+
+    # Binance returns [] if no data
+    if not data:
+        raise ValueError("No OHLCV data returned. Check symbol or date range.")
+
+    # --- Parse OHLCV ---
+    rows = []
+    for entry in data:
+        rows.append(
+            {
+                "timestamp": pd.to_datetime(entry[0], unit="ms"),
+                "open": float(entry[1]),
+                "high": float(entry[2]),
+                "low": float(entry[3]),
+                "close": float(entry[4]),
+                "volume": float(entry[5]),
+            }
+        )
+
+    df = pd.DataFrame(rows)
+    df = df.set_index("timestamp")
+
+    return df
+
+
+--- File: data\binance_ws_data_provider.py ---
+# Binance_ws_data_provider.py
+import json
+import websocket
+from datetime import datetime
+from domain.market_state import MarketSnapshot
+from domain.instruments import Instrument, InstrumentType
+from data.data_provider import DataProvider
+
+class BinanceWebSocketDataProvider(DataProvider):
+    def __init__(self, symbol: str, interval: str = "1m", exchange: str = "BINANCE"):
+        """
+        symbol: ticker symbol (e.g. 'AAPL', 'BTC-USD')
+        interval: bar interval ('1m', '1h', '15m', etc.)
+        exchange: label for source
+        """
+        self.symbol = symbol.lower()
+        self.interval = interval
+        self.exchange = exchange
+
+    def stream(self):
+        ws = websocket.WebSocketApp(
+            f"wss://stream.binance.com:9443/ws/{self.symbol}@trade",
+            on_message=self.on_message,
+            on_error=self.on_error,
+            on_close=self.on_close,
+            on_open=self.on_open,
+        )
+        ws.run_forever()
+
+    def on_message(self, ws, message):
+        data = json.loads(message)
+        snapshot = MarketSnapshot(
+            timestamp=datetime.fromtimestamp(data["E"] / 1000),
+            prices={self.symbol: data["p"]},
+            features={self.symbol: {"ret": data["p"]}},
+            instruments={
+                self.symbol: Instrument(
+                    self.symbol, type=InstrumentType.SPOT, exchange=self.exchange
+                )
+            },
+            order_book={},
+        )
+        yield snapshot
+
+    def on_error(self, ws, error):
+        print(error)
+
+    def on_close(self, ws):
+        print("### closed ###")
+
+    def on_open(self, ws):
+        print("### opened ###")
+
+
+def main():
+    provider = BinanceWebSocketDataProvider("btcusdt", interval="1m")
+    rows = []  # collect snapshots here
+    for i, snapshot in enumerate(provider.stream()):
+        # extract values from snapshot
+        ts = snapshot.timestamp
+        price = snapshot.prices["BTCUSDT"]
+        feats = snapshot.features["BTCUSDT"]
+        rows.append(
+            {
+                "timestamp": ts,
+                "price": price,
+                "ret": feats.get("ret"),
+                "momentum": feats.get("momentum"),
+                "volume": feats.get("volume"),
+            }
+        )
+        # stop after N rows for demo
+        if i >= 20:
+            break
+    # convert to DataFrame
+    df = pd.DataFrame(rows)
+    print(df)
+
+
+if __name__ == "__main__":
+    main()
+
+
+--- File: data\binance_ws_data_provider_1.py ---
+# data/binance_ws_provider.py
+import json
+import websocket
+import pandas as pd
+from datetime import datetime
+from domain.instruments import Instrument, InstrumentType
+from domain.market_state import MarketSnapshot
+
+class BinanceUSWebsocketDataProvider:
+    def __init__(self, symbol: str, interval: str = "1m", exchange: str = "BINANCEUS"):
+        """
+        symbol: Binance US trading pair (e.g. 'btcusdt')
+        interval: kline interval ('1m', '5m', '1h', etc.)
+        exchange: label for source
+        """
+        self.symbol = symbol.lower()
+        self.interval = interval
+        self.exchange = exchange
+        self.ws_url = (
+            f"wss://stream.binance.us:9443/ws/{self.symbol}@kline_{self.interval}"
+        )
+
+    def stream(self):
+        """
+        Generator that yields MarketSnapshot objects from Binance US WebSocket.
+        """
+        ws = websocket.WebSocket()
+        ws.connect(self.ws_url)
+
+        inst = Instrument(
+            symbol=self.symbol.upper(), type=InstrumentType.SPOT, exchange=self.exchange
+        )
+
+        while True:
+            msg = ws.recv()
+            data = json.loads(msg)
+
+            kline = data["k"]
+            ts = datetime.fromtimestamp(kline["t"] / 1000.0)
+            close_price = float(kline["c"])
+            volume = float(kline["v"])
+
+            # Simple features: return, momentum placeholder
+            ret = (close_price - float(kline["o"])) / float(kline["o"])
+            mom = close_price - float(kline["o"])
+
+            snapshot = MarketSnapshot(
+                timestamp=ts,
+                prices={self.symbol.upper(): close_price},
+                features={
+                    self.symbol.upper(): {"ret": ret, "momentum": mom, "volume": volume}
+                },
+                instruments={self.symbol.upper(): inst},
+                #order_book={},
+            )
+            yield snapshot
+
+
+def main():
+    provider = BinanceUSWebsocketDataProvider("btcusdt", interval="1m")
+    rows = []  # collect snapshots here
+    for i, snapshot in enumerate(provider.stream()):
+        # extract values from snapshot
+        ts = snapshot.timestamp
+        price = snapshot.prices["BTCUSDT"]
+        feats = snapshot.features["BTCUSDT"]
+
+        rows.append(
+            {
+                "timestamp": ts,
+                "price": price,
+                "ret": feats.get("ret"),
+                "momentum": feats.get("momentum"),
+                "volume": feats.get("volume"),
+            }
+        )
+
+        # stop after N rows for demo
+        if i >= 20:
+            break
+
+    # convert to DataFrame
+    df = pd.DataFrame(rows)
+    print(df)
+
+
+if __name__ == "__main__":
+    main()
+
+
+--- File: data\cryptodatadownloader.py ---
+from io import StringIO
+
+import pandas as pd
+import requests
+
+
+def load_cryptodatadownload(
+    symbol: str, exchange: str = "Binance", interval: str = "1d"
+) -> pd.DataFrame:
+    """
+    Robust loader for CryptoDataDownload CSVs.
+    Automatically handles:
+      - Binance vs BinanceUS
+      - Daily vs intraday
+      - Different date column names
+      - Header comments
+    """
+
+    # Map intervals to filenames
+    interval_map = {
+        "1m": "1min",
+        "5m": "5min",
+        "15m": "15min",
+        "30m": "30min",
+        "1h": "1h",
+        "4h": "4h",
+        "1d": "d",
+        "daily": "d",
+    }
+
+    if interval not in interval_map:
+        raise ValueError(f"Unsupported interval: {interval}")
+
+    filename = f"{exchange}_{symbol}_{interval_map[interval]}.csv"
+    url = f"https://www.cryptodatadownload.com/cdd/{filename}"
+
+    # Download
+    response = requests.get(url)
+    if response.status_code != 200:
+        raise RuntimeError(f"File not found: {url}")
+
+    # Remove header comments
+    text = response.text
+    lines = text.splitlines()
+    while lines and lines[0].startswith("#"):
+        lines.pop(0)
+    csv_text = "\n".join(lines)
+
+    df = pd.read_csv(StringIO(csv_text))
+
+    # Normalize date column
+    date_col = None
+    for col in df.columns:
+        if col.lower() == "date":
+            date_col = col
+            break
+
+    if date_col is None:
+        raise RuntimeError("No date column found in CSV")
+
+    df[date_col] = pd.to_datetime(df[date_col])
+    df = df.set_index(date_col)
+
+    # Normalize OHLCV
+    rename_map = {
+        "Volume USDT": "volume",
+        "Volume USD": "volume",
+        "Volume": "volume",
+    }
+
+    df = df.rename(columns=rename_map)
+
+    # Keep only OHLCV
+    df = df[["open", "high", "low", "close", "volume"]]
+
+    # Convert to float
+    df = df.astype(float)
+
+    # Reverse chronological → chronological
+    df = df.sort_index()
+
+    return df
+
+
+if __name__ == "__main__":
+    df = load_cryptodatadownload("BTCUSDT", exchange="Binance", interval="1m")
+    print(df.head())
+
+
+from datetime import datetime
+
+from alpaca.data.historical import CryptoHistoricalDataClient
+from alpaca.data.requests import CryptoBarsRequest
+from alpaca.data.timeframe import TimeFrame
+
+# no keys required for crypto data
+client = CryptoHistoricalDataClient()
+
+request_params = CryptoBarsRequest(
+    symbol_or_symbols=["BTC/USD", "ETH/USD"],
+    timeframe=TimeFrame.Day,
+    start=datetime(2022, 7, 1),
+)
+
+bars = client.get_crypto_bars(request_params)
+
+
+--- File: data\CSVdata_provider.py ---
+# Generic CSV backtest data provider
+from datetime import datetime
+
+import pandas as pd
+
+from data.data_provider import DataProvider
+from domain.instruments import Instrument, InstrumentType
+from domain.market_state import MarketSnapshot
+
+
+class CSVDataProvider(DataProvider):
+    def __init__(self, csv_path: str, symbol: str, exchange: str = "BACKTEST"):
+        self.csv_path = csv_path
+        self.symbol = symbol
+        self.exchange = exchange
+
+    def stream(self):
+        df = pd.read_csv(self.csv_path, parse_dates=["timestamp"])
+        inst = Instrument(self.symbol, type=InstrumentType.SPOT, exchange=self.exchange)
+        for _, row in df.iterrows():
+            snapshot = MarketSnapshot(
+                timestamp=row["timestamp"],
+                prices={self.symbol: row["price"]},
+                features={self.symbol: {"ret": row["ret"], "mom": row["mom"]}},
+                instruments={self.symbol: inst},
+            )
+            yield snapshot
+
+
+--- File: data\data_provider.py ---
+from typing import Iterable
+from domain.market_state import MarketSnapshot
+
+
+class DataProvider:
+    def stream(self) -> Iterable[MarketSnapshot]:
+        raise NotImplementedError
+
+
+--- File: data\download_binance.py ---
+from pathlib import Path
+
+import pandas as pd
+import requests
+
+
+def download_binance_klines(
+    symbol: str, interval="1m", limit=1000, save_dir="data/historical"
+):
+    """
+    Downloads historical klines from Binance REST API.
+    Saves as CSV.
+    """
+    url = "https://api.binance.com/api/v3/klines"
+    params = {"symbol": symbol, "interval": interval, "limit": limit}
+
+    r = requests.get(url, params=params)
+    r.raise_for_status()
+
+    raw = r.json()
+
+    df = pd.DataFrame(
+        raw,
+        columns=[
+            "open_time",
+            "open",
+            "high",
+            "low",
+            "close",
+            "volume",
+            "close_time",
+            "quote_asset_volume",
+            "num_trades",
+            "taker_buy_base",
+            "taker_buy_quote",
+            "ignore",
+        ],
+    )
+
+    df["timestamp"] = pd.to_datetime(df["open_time"], unit="ms", utc=True)
+    df = df[["timestamp", "open", "high", "low", "close", "volume"]]
+
+    Path(save_dir).mkdir(parents=True, exist_ok=True)
+    out_path = Path(save_dir) / f"{symbol}.csv"
+    df.to_csv(out_path, index=False)
+
+    return out_path
+
+
+--- File: data\download_coinbase.py ---
+from pathlib import Path
+
+import pandas as pd
+import requests
+
+
+def download_coinbase_candles(
+    product_id="BTC-USD", granularity=60, save_dir="data/historical"
+):
+    """
+    Downloads historical candles from Coinbase REST API.
+    granularity: 60, 300, 900, 3600, 21600, 86400
+    """
+    url = f"https://api.exchange.coinbase.com/products/{product_id}/candles"
+    params = {"granularity": granularity}
+
+    r = requests.get(url, params=params)
+    r.raise_for_status()
+
+    raw = r.json()
+
+    df = pd.DataFrame(
+        raw, columns=["timestamp", "low", "high", "open", "close", "volume"]
+    )
+
+    df["timestamp"] = pd.to_datetime(df["timestamp"], unit="s", utc=True)
+    df = df.sort_values("timestamp")
+
+    Path(save_dir).mkdir(parents=True, exist_ok=True)
+    out_path = Path(save_dir) / f"{product_id}.csv"
+    df.to_csv(out_path, index=False)
+
+    return out_path
+
+
+--- File: data\download_yahoo.py ---
+from pathlib import Path
+
+import yfinance as yf
+
+
+def download_yahoo(symbol: str, period="1y", interval="1d", save_dir="data/historical"):
+    """
+    Downloads OHLCV data from Yahoo Finance.
+    """
+    df = yf.download(symbol, period=period, interval=interval)
+
+    df = df.rename(
+        columns={
+            "Open": "open",
+            "High": "high",
+            "Low": "low",
+            "Close": "close",
+            "Volume": "volume",
+        }
+    )
+
+    df["timestamp"] = df.index
+    df = df[["timestamp", "open", "high", "low", "close", "volume"]]
+
+    Path(save_dir).mkdir(parents=True, exist_ok=True)
+    out_path = Path(save_dir) / f"{symbol}.csv"
+    df.to_csv(out_path, index=False)
+
+    return out_path
+
+
+--- File: data\feature_engineering.py ---
+from typing import Dict
+
+import pandas as pd
+
+
+def compute_features(df: pd.DataFrame) -> Dict[str, float]:
+    """
+    Compute all features used by ML models, regime models, and rule-based strategies.
+    df must contain price data with columns like 'close', 'high', 'low', 'volume'.
+    """
+
+    features = {}
+
+    # --- Basic returns ---
+    features["ret_1"] = df["close"].pct_change().iloc[-1]
+    features["ret_5"] = df["close"].pct_change(5).iloc[-1]
+    features["ret_20"] = df["close"].pct_change(20).iloc[-1]
+
+    # --- Momentum ---
+    features["mom"] = df["close"].pct_change().iloc[-1]
+
+    # --- Volatility ---
+    features["vol"] = df["close"].pct_change().rolling(20).std().iloc[-1]
+
+    # --- Trend (simple example) ---
+    features["sma_fast"] = df["close"].rolling(10).mean().iloc[-1]
+    features["sma_slow"] = df["close"].rolling(50).mean().iloc[-1]
+    features["trend"] = features["sma_fast"] - features["sma_slow"]
+
+    # --- Volume features (if available) ---
+    if "volume" in df.columns:
+        features["vol_chg"] = df["volume"].pct_change().iloc[-1]
+
+    return features
+
+
+def main():
+    df = pd.read_csv("btc_prices.csv", parse_dates=["timestamp"])
+    features = compute_features(df)
+    print(features)
+
+
+--- File: data\loader.py ---
+from pathlib import Path
+
+import pandas as pd
+
+
+def load_price_data(symbol: str, data_dir: str = "data/historical") -> pd.DataFrame:
+    """
+    Loads OHLCV historical data for a given symbol.
+    Supports CSV or Parquet files.
+
+    Expected columns:
+    timestamp, open, high, low, close, volume
+
+    Returns:
+    DataFrame indexed by timestamp (pd.DatetimeIndex)
+    """
+
+    # Try CSV first
+    csv_path = Path(data_dir) / f"{symbol}.csv"
+    parquet_path = Path(data_dir) / f"{symbol}.parquet"
+
+    if csv_path.exists():
+        df = pd.read_csv(csv_path)
+    elif parquet_path.exists():
+        df = pd.read_parquet(parquet_path)
+    else:
+        raise FileNotFoundError(
+            f"No data found for {symbol} in {data_dir}. "
+            f"Expected {csv_path} or {parquet_path}"
+        )
+
+    # Normalize timestamp
+    if "timestamp" in df.columns:
+        df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True)
+        df = df.set_index("timestamp")
+    else:
+        raise ValueError("Data must contain a 'timestamp' column")
+
+    # Sort by time
+    df = df.sort_index()
+
+    # Validate required columns
+    required_cols = {"open", "high", "low", "close", "volume"}
+    missing = required_cols - set(df.columns)
+    if missing:
+        raise ValueError(f"Missing required columns: {missing}")
+
+    return df
+
+
+--- File: data\sample_data_format.md ---
+# Sample OHLCV CSV Format
+
+timestamp,open,high,low,close,volume
+2024-01-01T00:00:00Z,42000,42100,41900,42050,12.5
+2024-01-01T00:01:00Z,42050,42120,42010,42100,10.2
+2024-01-01T00:02:00Z,42100,42150,42080,42120,8.7
+
+--- File: data\trainingdata_prep.py ---
+from typing import Dict, Tuple
+
+import pandas as pd
+
+from data.feature_engineering import compute_features
+
+
+def prepare_training_data(
+    df: pd.DataFrame, feature_names: list, label_horizon: int = 5
+) -> Tuple[pd.DataFrame, pd.Series]:
+    """
+    Prepare ML training data from OHLCV DataFrame.
+
+    Steps:
+      - compute rolling features for each timestamp
+      - compute future returns as labels
+      - drop NaNs
+      - return X (features) and y (labels)
+
+    Args:
+        df: OHLCV DataFrame indexed by timestamp
+        feature_names: list of feature names to extract
+        label_horizon: number of steps ahead for prediction target
+
+    Returns:
+        X: DataFrame of features
+        y: Series of labels (future returns)
+    """
+
+    feature_rows = []
+
+    for t in range(100, len(df) - label_horizon):
+        window = df.iloc[:t]
+        features = compute_features(window)
+        feature_rows.append(features)
+
+    X = pd.DataFrame(feature_rows)
+
+    # Align index with original df
+    X.index = df.index[100 : len(df) - label_horizon]
+
+    # Label: future return over horizon
+    future_close = df["close"].shift(-label_horizon)
+    y = (future_close - df["close"]) / df["close"]
+    y = y.loc[X.index]
+
+    # Keep only requested features
+    X = X[feature_names]
+
+    # Drop NaNs
+    mask = X.notna().all(axis=1) & y.notna()
+    X = X[mask]
+    y = y[mask]
+
+    return X, y
+
+
+--- File: data\validators.py ---
+import pandas as pd
+
+
+def validate_ohlcv(df: pd.DataFrame):
+    required = ["open", "high", "low", "close", "volume"]
+
+    missing = [c for c in required if c not in df.columns]
+    if missing:
+        raise ValueError(f"Missing OHLCV columns: {missing}")
+
+    if df.isna().any().any():
+        raise ValueError("Data contains NaN values")
+
+    if not df.index.is_monotonic_increasing:
+        raise ValueError("Timestamp index must be sorted ascending")
+
+    if (df["low"] > df["high"]).any():
+        raise ValueError("Low > High detected")
+
+    if (df["open"] > df["high"]).any() or (df["open"] < df["low"]).any():
+        raise ValueError("Open outside High/Low range")
+
+    if (df["close"] > df["high"]).any() or (df["close"] < df["low"]).any():
+        raise ValueError("Close outside High/Low range")
+
+    return True
+
+
+--- File: data\yfinance_dataprovider.py ---
+import yfinance as yf
+from datetime import datetime
+from domain.market_state import MarketSnapshot
+from domain.instruments import Instrument, InstrumentType
+import pandas as pd
+
+
+class YFinanceDataProvider:
+    def __init__(
+        self,
+        symbol: str,
+        interval: str = "1d",
+        period: str = "1y",
+        exchange: str = "YAHOO",
+    ):
+        """
+        symbol: ticker symbol (e.g. 'AAPL', 'BTC-USD')
+        interval: bar interval ('1d', '1h', '15m', etc.)
+        period: lookback period ('1y', '6mo', '5d', etc.)
+        exchange: label for source
+        """
+        self.symbol = symbol
+        self.interval = interval
+        self.period = period
+        self.exchange = exchange
+
+    def stream(self):
+        """
+        Yield MarketSnapshot objects from Yahoo Finance historical data.
+        """
+        ticker = yf.Ticker(self.symbol)
+        df = ticker.history(period=self.period, interval=self.interval)
+
+        inst = Instrument(
+            symbol=self.symbol, type=InstrumentType.SPOT, exchange=self.exchange
+        )
+
+        # Compute simple features (returns, momentum)
+        df["ret"] = df["Close"].pct_change()
+        df["mom"] = df["Close"].rolling(20).mean() - df["Close"].rolling(50).mean()
+
+        for ts, row in df.iterrows():
+            snapshot = MarketSnapshot(
+                timestamp=ts.to_pydatetime(),
+                prices={self.symbol: row["Close"]},
+                features={self.symbol: {"ret": row["ret"], "momentum": row["mom"]}},
+                instruments={self.symbol: inst},
+            )
+            yield snapshot
+
+
+def main():
+    provider = YFinanceDataProvider("BTCUSDT", interval="1d", period="1y")
+    rows = []  # collect snapshots here
+    for i, snapshot in enumerate(provider.stream()):
+        # extract values from snapshot
+        ts = snapshot.timestamp
+        price = snapshot.prices["BTCUSDT"]
+        feats = snapshot.features["AAPL"]
+        rows.append(
+            {
+                "timestamp": ts,
+                "price": price,
+                "ret": feats.get("ret"),
+                "momentum": feats.get("momentum"),
+            }
+        )
+        # stop after N rows for demo
+        if i >= 20:
+            break
+    # convert to DataFrame
+    df = pd.DataFrame(rows)
+    print(df)
+
+
+if __name__ == "__main__":
+    main()
+
+
+--- File: data\__pycache__\binance_ws_data_provider_1.cpython-39.pyc ---
+a
+    BM[i�
+  �                   @   sh   d dl Z d dlZd dlZd dlmZ d dlmZmZ d dlm	Z	 G dd� d�Z
+dd� Zed	krde�  dS )
+�    N)�datetime)�
+Instrument�InstrumentType)�MarketSnapshotc                   @   s(   e Zd Zd	eeed�dd�Zdd� ZdS )
+�BinanceUSWebsocketDataProvider�1m�	BINANCEUS)�symbol�interval�exchangec                 C   s0   |� � | _|| _|| _d| j� d| j� �| _dS )z�
+        symbol: Binance US trading pair (e.g. 'btcusdt')
+        interval: kline interval ('1m', '5m', '1h', etc.)
+        exchange: label for source
+        z wss://stream.binance.us:9443/ws/z@kline_N)�lowerr	   r
+   r   �ws_url)�selfr	   r
+   r   � r   �FC:\Users\ravig\quant\TradingSystems\data\binance_ws_data_provider_1.py�__init__
+   s
+    
+�z'BinanceUSWebsocketDataProvider.__init__c                 c   s�   t �� }|�| j� t| j�� tj| j	d�}|�
+� }t�|�}|d }t�|d d �}t|d �}t|d �}|t|d � t|d � }	|t|d � }
+t|| j�� |i| j�� |	|
+|d�i| j�� |id	�}|V  q,d
+S )zY
+        Generator that yields MarketSnapshot objects from Binance US WebSocket.
+        )r	   �typer   �k�tg     @�@�c�v�o)�ret�momentum�volume)�	timestamp�prices�features�instrumentsN)�	websocketZ	WebSocket�connectr   r   r	   �upperr   �SPOTr   �recv�json�loadsr   �fromtimestamp�floatr   )r   �ws�inst�msg�dataZkline�tsZclose_pricer   r   �mom�snapshotr   r   r   �stream   s*    �
+��	z%BinanceUSWebsocketDataProvider.streamN)r   r   )�__name__�
+__module__�__qualname__�strr   r/   r   r   r   r   r   	   s   r   c               
+   C   s�   t ddd�} g }t| �� �D ]V\}}|j}|jd }|jd }|�|||�d�|�d�|�d�d�� |d	kr qtqt�	|�}t
+|� d S )
+NZbtcusdtr   )r
+   ZBTCUSDTr   r   r   )r   �pricer   r   r   �   )r   �	enumerater/   r   r   r   �append�get�pd�	DataFrame�print)Zprovider�rows�ir.   r,   r4   �feats�dfr   r   r   �main;   s$    
+
+��
+r@   �__main__)r$   r   �pandasr9   r   �domain.instrumentsr   r   �domain.market_stater   r   r@   r0   r   r   r   r   �<module>   s   2
+
+--- File: data\__pycache__\data_provider.cpython-39.pyc ---
+a
+    _K[i�   �                   @   s*   d dl mZ d dlmZ G dd� d�ZdS )�    )�Iterable)�MarketSnapshotc                   @   s   e Zd Zee d�dd�ZdS )�DataProvider)�returnc                 C   s   t �d S )N)�NotImplementedError)�self� r   �9C:\Users\ravig\quant\TradingSystems\data\data_provider.py�stream   s    zDataProvider.streamN)�__name__�
+__module__�__qualname__r   r   r
+   r   r   r   r	   r      s   r   N)�typingr   �domain.market_stater   r   r   r   r   r	   �<module>   s   
+
+--- File: data\__pycache__\feature_engineering.cpython-39.pyc ---
+a
+    שfi�  �                   @   s:   d dl mZ d dlZejeeef d�dd�Zdd� ZdS )�    )�DictN)�df�returnc                 C   s�   i }| d � � jd |d< | d � d�jd |d< | d � d�jd |d< | d � � jd |d< | d � � �d��� jd |d	< | d �d
+��� jd |d< | d �d��� jd |d< |d |d  |d< d| jv r�| d � � jd |d< |S )z�
+    Compute all features used by ML models, regime models, and rule-based strategies.
+    df must contain price data with columns like 'close', 'high', 'low', 'volume'.
+    �close�����Zret_1�   Zret_5�   Zret_20ZmomZvol�
+   Zsma_fast�2   Zsma_slowZtrend�volumeZvol_chg)�
+pct_change�iloc�rolling�std�mean�columns�r   �features� r   �?C:\Users\ravig\quant\TradingSystems\data\feature_engineering.py�compute_features   s     
+r   c                  C   s$   t jddgd�} t| �}t|� d S )Nzbtc_prices.csv�	timestamp)�parse_dates)�pd�read_csvr   �printr   r   r   r   �main%   s    r   )	�typingr   �pandasr   �	DataFrame�str�floatr   r   r   r   r   r   �<module>   s   
+
+--- File: data\__pycache__\loader.cpython-39.pyc ---
+a
+    o�mi_  �                   @   s.   d dl mZ d dlZdeeejd�dd�ZdS )�    )�PathN�data/historical)�symbol�data_dir�returnc              	   C   s�   t |�| � d� }t |�| � d� }|�� r8t�|�}n4|�� rLt�|�}n td| � d|� d|� d|� ���d|jv r�tj|d dd	�|d< |�d�}nt	d
+��|�
+� }h d�}|t|j� }|r�t	d|� ���|S )z�
+    Loads OHLCV historical data for a given symbol.
+    Supports CSV or Parquet files.
+
+    Expected columns:
+    timestamp, open, high, low, close, volume
+
+    Returns:
+    DataFrame indexed by timestamp (pd.DatetimeIndex)
+    z.csvz.parquetzNo data found for z in z. Expected z or �	timestampT)�utcz&Data must contain a 'timestamp' column>   �high�low�close�open�volumezMissing required columns: )r   �exists�pdZread_csvZread_parquet�FileNotFoundError�columnsZto_datetimeZ	set_index�
+ValueErrorZ
+sort_index�set)r   r   Zcsv_pathZparquet_pathZdfZrequired_cols�missing� r   �2C:\Users\ravig\quant\TradingSystems\data\loader.py�load_price_data   s.    ���
+r   )r   )�pathlibr   Zpandasr   �strZ	DataFramer   r   r   r   r   �<module>   s   
+
+--- File: docs\.project_structure_ignore ---
+
+
+--- File: domain\generic_trading_script.py ---
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import yfinance as yf
+import talib
+import ta
+
+
+df = pd.read_csv("btc_prices.csv", parse_dates=["timestamp"])
+df["ret"] = df["price"].pct_change()
+df["mom"] = (
+    df["price"].rolling(window=12).mean() - df["price"].rolling(window=26).mean()
+)
+
+position = 0
+pnl = 0
+
+for i in range(50, len(df)):
+    row = df.iloc[i]
+    if row["mom"] > 0 and position <= 0:
+        # buy 1 BTC
+        position = 1
+        pnl -= row["price"]
+    elif row["mom"] < 0 and position >= 0:
+        # sell 1 BTC
+        position = -1
+        pnl += row["price"]
+
+print("Final PnL:", pnl + position * df.iloc[-1]["price"])
+
+
+--- File: domain\instruments.py ---
+from dataclasses import dataclass
+from enum import Enum
+
+
+class InstrumentType(str, Enum):
+    SPOT = "SPOT"
+    FUTURE = "FUTURE"
+    OPTION = "OPTION"
+    PERP = "PERP"
+
+
+@dataclass(frozen=True)
+class Instrument:
+    symbol: str  # e.g "BTCUSDT"
+    type: InstrumentType 
+    exchange: str  # e.g "BINANCE"
+
+
+--- File: domain\market_state.py ---
+from dataclasses import dataclass
+from typing import Dict, Any
+from datetime import datetime
+from domain.instruments import Instrument
+
+
+@dataclass(frozen=True)
+class MarketSnapshot:
+    timestamp: datetime
+    prices: Dict[str, float]  # symbol -> price
+    features: Dict[str, Dict[str, Any]]  # symbol -> feature_name -> value
+    instruments: Dict[str, Instrument]  # symbol -> instrument_type
+    order_books: Dict[str, Any] = None  # symbol -> order book
+
+
+--- File: domain\orders.py ---
+from dataclasses import dataclass
+from enum import Enum
+from domain.instruments import Instrument
+from typing import Optional
+
+
+class OrderType(str, Enum):
+    LIMIT = "LIMIT"
+    MARKET = "MARKET"
+
+
+class OrderSide(str, Enum):
+    BUY = "BUY"
+    SELL = "SELL"
+
+
+@dataclass(frozen=True)
+class Order:
+    id: str
+    instrument: Instrument
+    order_type: OrderType = OrderType.MARKET
+    side: OrderSide = OrderSide.BUY
+    quantity: float = 0.0
+    price: Optional[float] = None  # for limit orders
+
+
+"""
+# Initial state
+order_books: Dict[str, Any] = None
+
+# After initialization and population with data:
+order_books = {
+    "BTCUSD": {
+        "bids": [  # A list of buy orders (price, quantity)
+            {"price": 65000.00, "quantity": 0.5},
+            {"price": 64990.50, "quantity": 1.2}
+        ],
+        "asks": [  # A list of sell orders (price, quantity)
+            {"price": 65010.00, "quantity": 0.8},
+            {"price": 65025.75, "quantity": 2.0}
+        ]
+    },
+    "ETHUSD": {
+        "bids": [
+            {"price": 3500.00, "quantity": 5.0}
+        ],
+        "asks": [
+            {"price": 3505.00, "quantity": 3.5}
+        ]
+    },
+    "AAPL": {
+        # A different format could be used for traditional stocks
+        "top_bid": (190.50, 1000), # (price, volume)
+        "top_ask": (191.00, 500)
+    }
+}
+"""
+
+
+--- File: domain\positions.py ---
+from dataclasses import dataclass
+from typing import Optional, Dict
+from domain.orders import Order
+from domain.instruments import Instrument
+
+
+@dataclass(frozen=True)
+class Position:
+    instrument: Instrument
+    quantity: Dict[str, float]  # e.g {"BUY": 10, "SELL": 5}
+    average_price: Optional[float] = None
+
+
+@dataclass(frozen=True)
+class Portfolio:
+    positions: Dict[str, Position]  # key by instrument symbol
+    cash: float
+
+
+--- File: domain\__pycache__\instruments.cpython-39.pyc ---
+a
+    \W\iE  �                   @   sF   d dl mZ d dlmZ G dd� dee�Zedd�G dd� d��Zd	S )
+�    )�	dataclass)�Enumc                   @   s   e Zd ZdZdZdZdZdS )�InstrumentType�SPOT�FUTURE�OPTION�PERPN)�__name__�
+__module__�__qualname__r   r   r   r   � r   r   �9C:\Users\ravig\quant\TradingSystems\domain\instruments.pyr      s   r   T)�frozenc                   @   s&   e Zd ZU eed< eed< eed< dS )�
+Instrument�symbol�typeZexchangeN)r	   r
+   r   �str�__annotations__r   r   r   r   r   r      s   
+r   N)�dataclassesr   �enumr   r   r   r   r   r   r   r   �<module>   s   
+
+--- File: domain\__pycache__\market_state.cpython-39.pyc ---
+a
+    u`i�  �                   @   sP   d dl mZ d dlmZmZ d dlmZ d dlmZ edd�G dd� d��Zd	S )
+�    )�	dataclass)�Dict�Any)�datetime)�
+InstrumentT)�frozenc                   @   sb   e Zd ZU eed< eeef ed< eeeeef f ed< eee	f ed< dZ
+eeef ed< dS )�MarketSnapshot�	timestampZprices�featuresZinstrumentsN�order_books)�__name__�
+__module__�__qualname__r   �__annotations__r   �str�floatr   r   r   � r   r   �:C:\Users\ravig\quant\TradingSystems\domain\market_state.pyr      s
+   
+r   N)	�dataclassesr   �typingr   r   r   Zdomain.instrumentsr   r   r   r   r   r   �<module>   s
+   
+
+--- File: domain\__pycache__\orders.cpython-39.pyc ---
+a
+    ��biv  �                   @   sp   d dl mZ d dlmZ d dlmZ d dlmZ G dd� dee�Z	G dd� dee�Z
+ed	d
+�G dd� d��ZdS )�    )�	dataclass)�Enum)�
+Instrument)�Optionalc                   @   s   e Zd ZdZdZdS )�	OrderType�LIMIT�MARKETN)�__name__�
+__module__�__qualname__r   r   � r   r   �4C:\Users\ravig\quant\TradingSystems\domain\orders.pyr      s   r   c                   @   s   e Zd ZdZdZdS )�	OrderSide�BUY�SELLN)r	   r
+   r   r   r   r   r   r   r   r      s   r   T)�frozenc                   @   sV   e Zd ZU eed< eed< ejZeed< e	j
+Ze	ed< dZeed< dZee ed< dS )	�Order�idZ
+instrument�
+order_type�sideg        �quantityN�price)r	   r
+   r   �str�__annotations__r   r   r   r   r   r   r   r   �floatr   r   r   r   r   r   r      s   
+r   N)Zdataclassesr   �enumr   Zdomain.instrumentsr   �typingr   r   r   r   r   r   r   r   r   �<module>   s   	
+
+--- File: domain\__pycache__\positions.cpython-39.pyc ---
+a
+    ��bi�  �                   @   sh   d dl mZ d dlmZmZ d dlmZ d dlmZ edd�G dd� d��Z	edd�G d	d
+� d
+��Z
+dS )�    )�	dataclass)�Optional�Dict)�Order)�
+InstrumentT)�frozenc                   @   s6   e Zd ZU eed< eeef ed< dZe	e ed< dS )�Position�
+instrument�quantityN�average_price)
+�__name__�
+__module__�__qualname__r   �__annotations__r   �str�floatr   r   � r   r   �7C:\Users\ravig\quant\TradingSystems\domain\positions.pyr      s   
+r   c                   @   s&   e Zd ZU eeef ed< eed< dS )�	Portfolio�	positions�cashN)r   r   r   r   r   r   r   r   r   r   r   r   r      s   
+r   N)�dataclassesr   �typingr   r   �domain.ordersr   �domain.instrumentsr   r   r   r   r   r   r   �<module>   s   
+
+--- File: engine\backtest_engine.py ---
+from typing import Iterable, List
+
+from data.feature_engineering import compute_features
+from domain.market_state import MarketSnapshot
+from domain.orders import Order
+from domain.positions import Portfolio
+
+from .engine_base import EngineBase
+
+
+class BacktestEngine(EngineBase):
+    def __init__(self, strategy, risk_manager, execution_engine):
+        super().__init__(strategy, risk_manager, execution_engine)
+        self.equity_curve = []
+
+    def run(self, df, portfolio: Portfolio) -> Portfolio:
+        # df: historical OHLCV DataFrame
+        for t in range(100, len(df)):
+            window = df.iloc[:t]
+
+            features = compute_features(window)
+            snapshot = MarketSnapshot.from_ohlcv_window(window, features)
+
+            portfolio = self.process_step(snapshot, portfolio)
+            self.log_step(snapshot, portfolio)
+
+        return portfolio
+
+    def log_step(self, snapshot: MarketSnapshot, portfolio: Portfolio):
+        value = portfolio.value(snapshot)
+        self.equity_curve.append((snapshot.timestamp, value))
+
+
+--- File: engine\config.py ---
+from typing import Dict
+
+import yaml
+
+from models.sklearn_wrappers import SklearnModelAdapter
+from strategies.meanreversion import RuleBasedMeanReversionStrategy
+from strategies.metaregime import RegimeMetaStrategy
+from strategies.ML_meanreversion import MLBasedMeanReversionStrategy
+from strategies.momentum import RuleBasedMomentumStrategy
+
+
+def load_strategy_config(path: str) -> Dict:
+    with open(path, "r") as f:
+        return yaml.safe_load(f)
+
+
+def build_meta_strategy(config: Dict) -> RegimeMetaStrategy:
+    all_strategies = {
+        "momentum": RuleBasedMomentumStrategy(**config["momentum"]),
+        "mean_rev": RuleBasedMeanReversionStrategy(**config["mean_rev"]),
+        "ML_mean_rev": MLBasedMeanReversionStrategy(
+            model=SklearnModelAdapter.load_from_file(
+                config["ML_mean_rev"]["model_path"],
+                feature_order=config["ML_mean_rev"]["feature_names"],
+            ),
+            min_score=config["ML_mean_rev"]["min_score"],
+            notional=config["ML_mean_rev"]["notional"],
+        ),
+    }
+
+    active = config["meta_strategy"]["active_strategies"]
+    active_strategies = {name: all_strategies[name] for name in active}
+
+    regime_model = SklearnModelAdapter.load_from_file(
+        config["regime_model"]["model_path"],
+        feature_order=config["regime_model"]["feature_names"],
+    )
+
+    return RegimeMetaStrategy(active_strategies, regime_model)
+
+
+--- File: engine\engine_base.py ---
+from abc import ABC, abstractmethod
+from typing import Iterable
+
+from domain.market_state import MarketSnapshot
+from domain.orders import Order
+from domain.positions import Portfolio
+
+
+class EngineBase(ABC):
+    def __init__(self, strategy, risk_manager, execution_engine):
+        self.strategy = strategy
+        self.risk_manager = risk_manager
+        self.execution_engine = execution_engine
+
+    @abstractmethod
+    def run(self, data_source, portfolio: Portfolio) -> Portfolio:
+        """
+        data_source:
+          - backtest: historical DataFrame or iterable of snapshots
+          - live: streaming generator of snapshots
+        """
+        pass
+
+    def process_step(self, snapshot: MarketSnapshot, portfolio: Portfolio) -> Portfolio:
+        # 1. Strategy proposes orders
+        raw_orders = self.strategy.generate_orders(snapshot, portfolio)
+
+        # 2. Risk manager filters orders
+        safe_orders = self.risk_manager.filter_orders(raw_orders, portfolio, snapshot)
+
+        # 3. Execution engine fills orders
+        filled_orders = self.execution_engine.execute_orders(safe_orders, snapshot)
+
+        # 4. Portfolio updates
+        portfolio.apply_orders(filled_orders, snapshot)
+
+        return portfolio
+
+
+--- File: engine\facade.py ---
+from typing import Iterable
+
+from domain.market_state import MarketSnapshot
+from domain.positions import Portfolio
+from engine.backtest_engine import BacktestEngine
+from engine.live_engine import LiveEngine
+
+
+class TradingSystemFacade:
+    def __init__(self, engine):
+        self.engine = engine
+
+    def run_backtest(
+        self, market_stream: Iterable[MarketSnapshot], portfolio: Portfolio
+    ):
+        return self.engine.run(market_stream, portfolio)
+
+    def run_live(self, market_stream: Iterable[MarketSnapshot], portfolio: Portfolio):
+        return self.engine.run(market_stream, portfolio)
+
+
+--- File: engine\live_engine.py ---
+from typing import Iterable
+
+from domain.market_state import MarketSnapshot
+from domain.positions import Portfolio
+from engine.engine_base import EngineBase
+
+
+class LiveTradingEngine(EngineBase):
+    def __init__(self, strategy, risk_manager, execution_engine):
+        super().__init__(strategy, risk_manager, execution_engine)
+
+    def run(
+        self, snapshot_stream: Iterable[MarketSnapshot], portfolio: Portfolio
+    ) -> Portfolio:
+        for snapshot in snapshot_stream:
+            portfolio = self.process_step(snapshot, portfolio)
+            # optional: logging, persistence, alerts, etc.
+        return portfolio
+
+
+--- File: engine\__pycache__\backtest_engine.cpython-39.pyc ---
+a
+    m~hi;  �                   @   s`   d dl mZmZ d dlmZ d dlmZ d dlmZ d dl	m
+Z
+ ddlmZ G dd	� d	e�Zd
+S )�    )�Iterable�List)�compute_features)�MarketSnapshot)�Order)�	Portfolio�   )�
+EngineBasec                       s<   e Zd Z� fdd�Zeed�dd�Zeed�dd�Z�  ZS )	�BacktestEnginec                    s   t � �|||� g | _d S �N)�super�__init__�equity_curve)�selfZstrategyZrisk_managerZexecution_engine��	__class__� �=C:\Users\ravig\quant\TradingSystems\engine\backtest_engine.pyr      s    zBacktestEngine.__init__)�	portfolio�returnc                 C   sR   t dt|��D ]>}|jd |� }t|�}t�||�}| �||�}| �||� q|S )N�d   )�range�len�ilocr   r   Zfrom_ohlcv_windowZprocess_step�log_step)r   �dfr   �t�window�features�snapshotr   r   r   �run   s    zBacktestEngine.run)r   r   c                 C   s    |� |�}| j�|j|f� d S r   )�valuer   �append�	timestamp)r   r   r   r!   r   r   r   r      s    
+zBacktestEngine.log_step)	�__name__�
+__module__�__qualname__r   r   r    r   r   �__classcell__r   r   r   r   r
+      s   r
+   N)�typingr   r   Zdata.feature_engineeringr   Zdomain.market_stater   �domain.ordersr   �domain.positionsr   Zengine_baser	   r
+   r   r   r   r   �<module>   s   
+
+--- File: engine\__pycache__\config.cpython-39.pyc ---
+a
+    )pi�  �                   @   st   d dl mZ d dlZd dlmZ d dlmZ d dlmZ d dl	m
+Z
+ d dlmZ eed�d	d
+�Zeed�dd�ZdS )�    )�DictN)�SklearnModelAdapter)�RuleBasedMeanReversionStrategy)�RegimeMetaStrategy)�MLBasedMeanReversionStrategy)�RuleBasedMomentumStrategy)�path�returnc                 C   s8   t | d��}t�|�W  d   � S 1 s*0    Y  d S )N�r)�open�yaml�	safe_load)r   �f� r   �4C:\Users\ravig\quant\TradingSystems\engine\config.py�load_strategy_config   s    r   )�configr	   c                    s�   t f i | d ��tf i | d ��ttj| d d | d d d�| d d | d d d	�d
+�� | d d }� fdd�|D �}tj| d d | d d d�}t||�S )N�momentum�mean_rev�ML_mean_revZ
+model_pathZfeature_names)Zfeature_order�	min_score�notional)Zmodelr   r   )r   r   r   Zmeta_strategy�active_strategiesc                    s   i | ]}|� | �qS r   r   )�.0�name�Zall_strategiesr   r   �
+<dictcomp>    �    z'build_meta_strategy.<locals>.<dictcomp>�regime_model)r   r   r   r   Zload_from_filer   )r   Zactiver   r   r   r   r   �build_meta_strategy   s$    
+
+�
+
+��
+
+�r   )�typingr   r   Zmodels.sklearn_wrappersr   Zstrategies.meanreversionr   Zstrategies.metaregimer   Zstrategies.ML_meanreversionr   Zstrategies.momentumr   �strr   r   r   r   r   r   �<module>   s   
+
+--- File: engine\__pycache__\engine_base.cpython-39.pyc ---
+a
+    �~hi�  �                   @   sT   d dl mZmZ d dlmZ d dlmZ d dlmZ d dl	m
+Z
+ G dd� de�ZdS )	�    )�ABC�abstractmethod)�Iterable)�MarketSnapshot)�Order)�	Portfolioc                   @   s:   e Zd Zdd� Zeeed�dd��Zeeed�dd�Zd	S )
+�
+EngineBasec                 C   s   || _ || _|| _d S �N)�strategy�risk_manager�execution_engine)�selfr
+   r   r   � r   �9C:\Users\ravig\quant\TradingSystems\engine\engine_base.py�__init__
+   s    zEngineBase.__init__)�	portfolio�returnc                 C   s   dS )z�
+        data_source:
+          - backtest: historical DataFrame or iterable of snapshots
+          - live: streaming generator of snapshots
+        Nr   )r   Zdata_sourcer   r   r   r   �run   s    zEngineBase.run)�snapshotr   r   c                 C   s<   | j �||�}| j�|||�}| j�||�}|�||� |S r	   )r
+   Zgenerate_ordersr   Zfilter_ordersr   Zexecute_ordersZapply_orders)r   r   r   Z
+raw_ordersZsafe_ordersZfilled_ordersr   r   r   �process_step   s
+    zEngineBase.process_stepN)	�__name__�
+__module__�__qualname__r   r   r   r   r   r   r   r   r   r   r   	   s   r   N)�abcr   r   �typingr   �domain.market_stater   �domain.ordersr   �domain.positionsr   r   r   r   r   r   �<module>   s
+   
+
+--- File: execution\execution_engine.py ---
+# trading_system/execution/execution_engine.py
+from typing import List
+
+from domain.market_state import MarketSnapshot
+from domain.orders import Order, OrderSide
+from domain.positions import Portfolio
+
+
+class ExecutionEngine:
+    def execute(
+        self, orders: List[Order], state: MarketSnapshot, portfolio: Portfolio
+    ) -> Portfolio:
+        # Backtest-style immediate fill at mid price
+        for o in orders:
+            price = state.prices[o.instrument.symbol]
+            symbol = o.instrument.symbol
+
+            pos = portfolio.positions.get(symbol)
+            if pos is None:
+                pos = portfolio.positions[symbol] = (
+                    type(portfolio.positions)
+                    .__args__[0]
+                    .__args__[0](  # you’d actually use Position(...) directly
+                        instrument=o.instrument, quantity=0.0, avg_price=0.0
+                    )
+                )
+
+            if o.side == OrderSide.BUY:
+                total_cost = pos.avg_price * pos.quantity + price * o.quantity
+                pos.quantity += o.quantity
+                pos.avg_price = total_cost / pos.quantity
+                portfolio.cash -= price * o.quantity
+            else:
+                # SELL
+                portfolio.cash += price * o.quantity
+                pos.quantity -= o.quantity
+                # avg_price left unchanged here
+
+        return portfolio
+
+
+--- File: execution\risk_manager.py ---
+"""
+This code defines a RiskManager class, which is part of a trading system (likely for financial markets like stocks, crypto, or derivatives). Its primary purpose is to enforce risk controls on proposed trades (orders) before they are executed. Specifically, it checks and adjusts the size of orders to prevent excessive exposure per symbol (e.g., a stock ticker like "AAPL"), ensuring that no single position becomes too large based on a predefined limit.
+
+What it does at a high level:
+
+It takes a list of orders, the current market snapshot (which includes prices), and the current portfolio (though the portfolio isn't actually used in this implementation—more on that below).
+For each order, it calculates the "notional value" (a measure of the trade's size in dollar terms: price × quantity).
+If the notional exceeds a per-symbol limit, it scales down the order's quantity proportionally to fit within the limit.
+It returns a new list of these adjusted (or unchanged) orders.
+This acts as a safety net to mitigate risks like over-concentration in one asset, which could lead to large losses if the market moves against the position.
+
+Why it does this:
+
+In trading systems, unchecked orders can lead to catastrophic losses (e.g., due to fat-finger errors, algorithmic glitches, or market volatility). Risk management is a core component to comply with regulations, protect capital, and align with trading strategies. This class focuses on position sizing per symbol, which is a common risk metric to avoid "putting all eggs in one basket."
+In a real system, it would include more checks (e.g., using the portfolio to calculate net exposure or gross notional across all positions) and be more complex.
+"""
+
+from typing import List
+from domain.orders import Order
+from domain.positions import Portfolio
+from domain.market_state import MarketSnapshot
+
+
+class RiskManager:
+    def __init__(self, max_gross_notional: float, max_position_per_symbol: float):
+        self.max_gross_notional = max_gross_notional
+        self.max_position_per_symbol = max_position_per_symbol
+
+    def filter_and_size(
+        self, orders: List[Order], state: MarketSnapshot, portfolio: Portfolio
+    ) -> List[Order]:
+        sized_orders: List
+        # simple example – you’d implement real risk checks here
+        sized_orders: List[Order] = []
+        for order in orders:
+            price = state.prices.get(order.instrument.symbol)
+            if price is None:
+                continue
+            notional = price * order.quantity
+            if notional > self.max_position_per_symbol:
+                order.quantity = self.max_position_per_symbol / price
+            sized_orders.append(order)
+        return sized_orders
+
+
+--- File: execution\__pycache__\execution_engine.cpython-39.pyc ---
+a
+    ��di�  �                   @   sF   d dl mZ d dlmZ d dlmZmZ d dlmZ G dd� d�Z	dS )�    )�List)�MarketSnapshot)�Order�	OrderSide)�	Portfolioc                   @   s$   e Zd Zee eeed�dd�ZdS )�ExecutionEngine)�orders�state�	portfolio�returnc           	      C   s�   |D ]�}|j |jj }|jj}|j�|�}|d u r^t|j�jd jd |jddd� }|j|< |jtj	kr�|j
+|j ||j  }| j|j7  _||j |_
+| j||j 8  _q| j||j 7  _| j|j8  _q|S )Nr   g        )�
+instrument�quantity�	avg_price)�pricesr   �symbol�	positions�get�type�__args__�sider   �BUYr   r   �cash)	�selfr   r	   r
+   �o�pricer   �pos�
+total_cost� r   �AC:\Users\ravig\quant\TradingSystems\execution\execution_engine.py�execute
+   s*    
+����zExecutionEngine.executeN)�__name__�
+__module__�__qualname__r   r   r   r   r   r   r   r   r   r   	   s   
+�r   N)
+�typingr   �domain.market_stater   �domain.ordersr   r   �domain.positionsr   r   r   r   r   r   �<module>   s   
+
+--- File: execution\__pycache__\risk_manager.cpython-39.pyc ---
+a
+    w�`i�
+  �                   @   sF   d Z ddlmZ ddlmZ ddlmZ ddlmZ G dd� d�Z	dS )	u�  
+This code defines a RiskManager class, which is part of a trading system (likely for financial markets like stocks, crypto, or derivatives). Its primary purpose is to enforce risk controls on proposed trades (orders) before they are executed. Specifically, it checks and adjusts the size of orders to prevent excessive exposure per symbol (e.g., a stock ticker like "AAPL"), ensuring that no single position becomes too large based on a predefined limit.
+
+What it does at a high level:
+
+It takes a list of orders, the current market snapshot (which includes prices), and the current portfolio (though the portfolio isn't actually used in this implementation—more on that below).
+For each order, it calculates the "notional value" (a measure of the trade's size in dollar terms: price × quantity).
+If the notional exceeds a per-symbol limit, it scales down the order's quantity proportionally to fit within the limit.
+It returns a new list of these adjusted (or unchanged) orders.
+This acts as a safety net to mitigate risks like over-concentration in one asset, which could lead to large losses if the market moves against the position.
+
+Why it does this:
+
+In trading systems, unchecked orders can lead to catastrophic losses (e.g., due to fat-finger errors, algorithmic glitches, or market volatility). Risk management is a core component to comply with regulations, protect capital, and align with trading strategies. This class focuses on position sizing per symbol, which is a common risk metric to avoid "putting all eggs in one basket."
+In a real system, it would include more checks (e.g., using the portfolio to calculate net exposure or gross notional across all positions) and be more complex.
+�    )�List)�Order)�	Portfolio)�MarketSnapshotc                   @   s8   e Zd Zeed�dd�Zee eeee d�dd�Z	dS )�RiskManager��max_gross_notional�max_position_per_symbolc                 C   s   || _ || _d S �Nr   )�selfr   r	   � r   �=C:\Users\ravig\quant\TradingSystems\execution\risk_manager.py�__init__   s    zRiskManager.__init__)�orders�state�	portfolio�returnc                 C   sV   g }|D ]H}|j �|jj�}|d u r&q||j }|| jkrF| j| |_|�|� q|S r
+   )�prices�get�
+instrument�symbol�quantityr	   �append)r   r   r   r   Zsized_orders�order�price�notionalr   r   r   �filter_and_size   s    
+
+zRiskManager.filter_and_sizeN)
+�__name__�
+__module__�__qualname__�floatr   r   r   r   r   r   r   r   r   r   r      s   
+�r   N)
+�__doc__�typingr   �domain.ordersr   �domain.positionsr   �domain.market_stater   r   r   r   r   r   �<module>   s
+   
+
+--- File: ml_training\train_momentum_model.py ---
+# ml_training/train_momentum_model.py
+import joblib
+from sklearn.ensemble import RandomForestClassifier
+
+from data.trainingdata_prep import prepare_training_data
+
+
+def main():
+    X, y = prepare_training_data("btc_prices.csv")
+    model = RandomForestClassifier(n_estimators=100, random_state=42)
+    model.fit(X, y)
+    joblib.dump(model, "models/momentum_rf.pkl")
+
+
+if __name__ == "__main__":
+    main()
+
+
+--- File: models\base.py ---
+from typing import Any, Dict, Protocol
+
+
+# Adapter Design Pattern
+class Model(Protocol):
+    """
+    • 	Input: features
+    • 	Output: scores/predictions
+    """
+
+    def predict(self, features: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
+        pass
+
+
+--- File: models\loaders.py ---
+from typing import Any
+
+import joblib
+
+
+def load_sklearn_model_from_disk(path: str) -> Any:
+    """
+    Loads a trained sklearn model from disk using joblib.
+    Returns the model object.
+    """
+    try:
+        model = joblib.load(path)
+        return model
+    except FileNotFoundError:
+        raise FileNotFoundError(f"Model file not found: {path}")
+    except Exception as e:
+        raise RuntimeError(f"Failed to load sklearn model from {path}: {e}")
+
+
+--- File: models\sklearn_wrappers.py ---
+from typing import Any, Dict, List
+
+import joblib
+import numpy as np
+import pandas as pd
+
+from models.base import Model
+
+
+class SklearnModelAdapter(Model):
+    def __init__(self, sklearn_model: Any, feature_order: List[str]):
+        self.model = sklearn_model
+        self.feature_order = feature_order
+
+    @staticmethod
+    def load_from_file(path: str, feature_order: List[str]):
+        sklearn_model = joblib.load(path)
+        return SklearnModelAdapter(sklearn_model, feature_order)
+
+    def predict(self, features: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
+        X = []
+        symbols = []
+        for sym, feats in features.items():
+            symbols.append(sym)
+            X.append([feats.get(feat_name, 0) for feat_name in self.feature_order])
+        if not X:
+            return {}
+        X_arr = np.array(X)
+        y_pred = self.model.predict(X_arr)
+        return {sym: float(score) for sym, score in zip(symbols, y_pred)}
+
+
+--- File: models\__pycache__\base.cpython-39.pyc ---
+a
+    �adi  �                   @   s(   d dl mZmZmZ G dd� de�ZdS )�    )�Any�Dict�Protocolc                   @   s8   e Zd ZdZeeeeef f eeef d�dd�ZdS )�ModeluB   
+    • 	Input: features
+    • 	Output: scores/predictions
+    )�features�returnc                 C   s   d S )N� )�selfr   r   r   �2C:\Users\ravig\quant\TradingSystems\models\base.py�predict   s    zModel.predictN)�__name__�
+__module__�__qualname__�__doc__r   �strr   r   r   r   r   r
+   r      s   r   N)�typingr   r   r   r   r   r   r   r
+   �<module>   s   
+
+--- File: models\__pycache__\sklearn_wrappers.cpython-39.pyc ---
+a
+    �,pi�  �                   @   sL   d dl mZmZmZ d dlZd dlZd dlZd dl	m
+Z
+ G dd� de
+�ZdS )�    )�Any�Dict�ListN)�Modelc                   @   s`   e Zd Zeee d�dd�Zeeee d�dd��Ze	ee	eef f e	eef d�dd	�Z
+d
+S )�SklearnModelAdapter)�sklearn_model�feature_orderc                 C   s   || _ || _d S �N)�modelr   )�selfr   r   � r   �>C:\Users\ravig\quant\TradingSystems\models\sklearn_wrappers.py�__init__   s    zSklearnModelAdapter.__init__)�pathr   c                 C   s   t �| �}t||�S r	   )�joblib�loadr   )r   r   r   r   r   r   �load_from_file   s    
+z"SklearnModelAdapter.load_from_file)�features�returnc                    sp   g }g }|� � D ],\}� |�|� |�� fdd�| jD �� q|sFi S t�|�}| j�|�}dd� t||�D �S )Nc                    s   g | ]}� � |d ��qS )r   )�get)�.0Z	feat_name�Zfeatsr   r   �
+<listcomp>   �    z/SklearnModelAdapter.predict.<locals>.<listcomp>c                 S   s   i | ]\}}|t |��qS r   )�float)r   �symZscorer   r   r   �
+<dictcomp>   r   z/SklearnModelAdapter.predict.<locals>.<dictcomp>)�items�appendr   �np�arrayr
+   �predict�zip)r   r   �XZsymbolsr   ZX_arrZy_predr   r   r   r!      s    
+
+zSklearnModelAdapter.predictN)�__name__�
+__module__�__qualname__r   r   �strr   �staticmethodr   r   r!   r   r   r   r   r   
+   s   r   )�typingr   r   r   r   �numpyr   �pandas�pdZmodels.baser   r   r   r   r   r   �<module>   s
+   
+
+--- File: strategies\base.py ---
+from domain.market_state import MarketSnapshot
+from domain.positions import Position, Portfolio
+from domain.orders import Order
+from typing import Protocol, List
+
+
+class Strategy(Protocol):
+    
+   def generate_orders(self, market_snapshot: MarketSnapshot) -> List[Order]:
+    pass
+
+
+
+
+--- File: strategies\meanreversion.py ---
+from typing import List
+
+from domain.market_state import MarketSnapshot
+from domain.orders import Order, OrderSide, OrderType
+from domain.positions import Portfolio
+from strategies.base import Strategy
+
+
+class RuleBasedMeanReversionStrategy(Strategy):
+    def __init__(self, z_entry: float, z_exit: float, notional: float):
+        self.z_entry = z_entry
+        self.z_exit = z_exit
+        self.notional = notional
+
+    def generate_orders(
+        self, state: MarketSnapshot, portfolio: Portfolio
+    ) -> List[Order]:
+        orders = []
+
+        for symbol, feats in state.features.items():
+            z = feats.get("z_score")
+            if z is None:
+                continue
+
+            price = state.prices.get(symbol)
+            inst = state.instruments.get(symbol)
+            if price is None or inst is None:
+                continue
+
+            current_pos = portfolio.positions.get(symbol, 0)
+            qty = self.notional / price
+
+            # --- ENTRY LOGIC ---
+            if current_pos == 0:
+                if z > self.z_entry:
+                    # fade high → short
+                    orders.append(Order(inst, OrderType.MARKET, OrderSide.SELL, qty))
+                elif z < -self.z_entry:
+                    # fade low → long
+                    orders.append(Order(inst, OrderType.MARKET, OrderSide.BUY, qty))
+
+            # --- EXIT LOGIC ---
+            else:
+                # long position → exit when z normalizes upward
+                if current_pos > 0 and z > -self.z_exit:
+                    orders.append(
+                        Order(inst, OrderType.MARKET, OrderSide.SELL, abs(current_pos))
+                    )
+
+                # short position → exit when z normalizes downward
+                elif current_pos < 0 and z < self.z_exit:
+                    orders.append(
+                        Order(inst, OrderType.MARKET, OrderSide.BUY, abs(current_pos))
+                    )
+
+        return orders
+
+
+--- File: strategies\metaregime.py ---
+from typing import Dict, List
+
+from domain.market_state import MarketSnapshot
+from domain.orders import Order, OrderType
+from domain.positions import Portfolio
+from models.base import Model
+from strategies.base import Strategy
+
+
+class RegimeMetaStrategy(Strategy):
+    def __init__(self, strategies: Dict[str, Strategy], regime_model: Model):
+        """
+        strategies: {"momentum": Strategy, "mean_rev": Strategy, ...}
+        regime_model: predicts weights per strategy name
+        """
+        self.strategies = strategies
+        self.regime_model = regime_model
+
+    def generate_orders(
+        self, state: MarketSnapshot, portfolio: Portfolio
+    ) -> List[Order]:
+        weights = self.regime_model.predict(
+            {"global": state.features}
+        )  # e.g., {"momentum":0.7,"mean_rev":0.3}
+        agg_orders: Dict[tuple, float] = {}
+        for name, start in self.strategies.items():
+            w = weights.get(name, 0.0)
+            if abs(w) < 1e-6:
+                continue
+            strategy_orders = start.generate_orders(state, portfolio)
+
+            for order in strategy_orders:
+                key = (order.instrument.symbol, order.side)
+                agg_orders[key] = agg_orders.get(key, 0.0) + order.quantity * w
+
+        final_orders: List[Order] = []
+        for (symbol, side), qty in agg_orders.items():
+            if abs(qty) < 1e-8:
+                continue
+            inst = state.instruments.get(symbol)
+            final_orders.append(Order(inst, side, qty, OrderType.MARKET))
+        return final_orders
+
+
+--- File: strategies\ML_meanreversion.py ---
+from domain.orders import Order
+from domain.positions import Portfolio
+from domain.market_state import MarketSnapshot
+from strategies.base import Strategy
+from models.base import Model
+from typing import List
+from domain.orders import OrderSide, OrderType
+
+
+class MLBasedMeanReversionStrategy(Strategy):
+    def __init__(self, model: Model, min_score: float, notional_per_trade: float):
+        self.model = model
+        self.min_score = min_score
+        self.notional_per_trade = notional_per_trade
+
+    def generate_orders(
+        self, state: MarketSnapshot, portfolio: Portfolio
+    ) -> List[Order]:
+        scores = self.model.predict(state.features)
+        orders: List[Order] = []
+
+        for symbol, score in scores.items():
+            if abs(score) < self.min_score:
+                continue
+            price = state.prices[symbol]
+            qty = self.notional_per_trade * abs(score) / price
+            side = OrderSide.BUY if score > 0 else OrderSide.SELL
+            inst = state.instruments[symbol]
+            orders.append(Order(inst, side, qty, OrderType.MARKET))
+
+        return orders
+
+
+--- File: strategies\ML_momentum.py ---
+from typing import List
+
+from domain.market_state import MarketSnapshot
+from domain.orders import Order, OrderSide, OrderType
+from domain.positions import Portfolio, Position
+from models.base import Model
+from strategies.base import Strategy
+
+
+# Concept
+# We don’t want strategies to know whether the model is sklearn, PyTorch, or something else. They just want:
+# - Input: features
+# - Output: scores/predictions
+# Adapter Design Pattern
+class MLBasedMomentumStrategy(Strategy):
+    def __init__(self, model: Model, min_score: float, notional: float):
+        self.model = model
+        self.min_score = min_score
+        self.notional = notional
+
+    def generate_orders(
+        self, state: MarketSnapshot, portfolio: Portfolio
+    ) -> List[Order]:
+        orders = []
+
+        # Prepare model input: {symbol: feature_dict}
+        model_input = {symbol: feats for symbol, feats in state.features.items()}
+
+        # Model returns: {symbol: score}
+        scores = self.model.predict(model_input)
+
+        for symbol, score in scores.items():
+            if abs(score) < self.min_score:
+                continue
+
+            price = state.prices.get(symbol)
+            inst = state.instruments.get(symbol)
+
+            if price is None or inst is None:
+                continue
+
+            qty = self.notional * abs(score) / price
+            side = OrderSide.BUY if score > 0 else OrderSide.SELL
+
+            orders.append(Order(inst, OrderType.MARKET, side, qty))
+
+        return orders
+
+
+--- File: strategies\momentum.py ---
+from typing import List
+
+from domain.market_state import MarketSnapshot
+from domain.orders import Order, OrderSide, OrderType
+from domain.positions import Portfolio, Position
+from strategies.base import Strategy
+
+
+class RuleBasedMomentumStrategy(Strategy):
+
+    def __init__(self, threshold: float, notional: float):
+        self.threshold = threshold
+        self.notional = notional
+
+    def generate_orders(self, state: MarketSnapshot):
+        orders = []
+
+        for symbol, feats in state.features.items():
+            mom = feats.get("momentum")
+            if mom is None:
+                continue
+
+            price = state.prices.get(symbol)
+            inst = state.instruments.get(symbol)
+
+            if price is None or inst is None:
+                continue
+
+            if mom > self.threshold:
+                qty = self.notional / price
+                orders.append(Order(inst, OrderType.MARKET, OrderSide.BUY, qty))
+
+            elif mom < -self.threshold:
+                qty = self.notional / price
+                orders.append(Order(inst, OrderType.MARKET, OrderSide.SELL, qty))
+
+        return orders
+
+
+"""
+Now the engine does:
+orders = strategy.generate_orders(state, portfolio)
+and doesn't  know if it's momentum, mean reversion, ML, or RL.
+That's Strategy Pattern in action.
+"""
+
+
+--- File: strategies\__pycache__\base.cpython-39.pyc ---
+a
+    rdi(  �                   @   sL   d dl mZ d dlmZmZ d dlmZ d dlmZm	Z	 G dd� de�Z
+dS )�    )�MarketSnapshot)�Position�	Portfolio)�Order)�Protocol�Listc                   @   s    e Zd Zeee d�dd�ZdS )�Strategy)�market_snapshot�returnc                 C   s   d S )N� )�selfr	   r   r   �6C:\Users\ravig\quant\TradingSystems\strategies\base.py�generate_orders	   s    zStrategy.generate_ordersN)�__name__�
+__module__�__qualname__r   r   r   r   r   r   r   r   r      s   r   N)�domain.market_stater   �domain.positionsr   r   �domain.ordersr   �typingr   r   r   r   r   r   r   �<module>   s   
+
+--- File: strategies\__pycache__\meanreversion.cpython-39.pyc ---
+a
+    �pi�  �                   @   sX   d dl mZ d dlmZ d dlmZmZmZ d dlm	Z	 d dl
+mZ G dd� de�ZdS )	�    )�List)�MarketSnapshot)�Order�	OrderSide�	OrderType)�	Portfolio)�Strategyc                   @   s4   e Zd Zeeed�dd�Zeeee d�dd�Z	dS )�RuleBasedMeanReversionStrategy��z_entry�z_exit�notionalc                 C   s   || _ || _|| _d S )Nr
+   )�selfr   r   r   � r   �?C:\Users\ravig\quant\TradingSystems\strategies\meanreversion.py�__init__
+   s    z'RuleBasedMeanReversionStrategy.__init__)�state�	portfolio�returnc              	   C   s&  g }|j �� D �]\}}|�d�}|d u r,q|j�|�}|j�|�}|d u s|d u rVq|j�|d�}	| j| }
+|	dkr�|| jkr�|�t	|t
+jtj|
+�� n$|| j k r�|�t	|t
+jtj|
+�� q|	dkr�|| j kr�|�t	|t
+jtjt|	��� q|	dk r|| jk r|�t	|t
+jtjt|	��� q|S )NZz_scorer   )�features�items�get�prices�instruments�	positionsr   r   �appendr   r   �MARKETr   �SELL�BUYr   �abs)r   r   r   �orders�symbol�feats�z�price�instZcurrent_posZqtyr   r   r   �generate_orders   s2    
+
+
+��z.RuleBasedMeanReversionStrategy.generate_ordersN)
+�__name__�
+__module__�__qualname__�floatr   r   r   r   r   r&   r   r   r   r   r	   	   s   �r	   N)�typingr   �domain.market_stater   �domain.ordersr   r   r   �domain.positionsr   Zstrategies.baser   r	   r   r   r   r   �<module>   s
+   
+
+--- File: strategies\__pycache__\metaregime.cpython-39.pyc ---
+a
+    / ciA  �                   @   sd   d dl mZmZ d dlmZ d dlmZmZ d dlm	Z	 d dl
+mZ d dlmZ G dd� de�Zd	S )
+�    )�Dict�List)�MarketSnapshot)�Order�	OrderType)�	Portfolio)�Model)�Strategyc                   @   s:   e Zd Zeeef ed�dd�Zee	e
+e d�dd�ZdS )�RegimeMetaStrategy��
+strategies�regime_modelc                 C   s   || _ || _dS )z�
+        strategies: {"momentum": Strategy, "mean_rev": Strategy, ...}
+        regime_model: predicts weights per strategy name
+        Nr   )�selfr   r   � r   �<C:\Users\ravig\quant\TradingSystems\strategies\metaregime.py�__init__   s    zRegimeMetaStrategy.__init__)�state�	portfolio�returnc                 C   s�   | j �d|ji�}i }| j�� D ]`\}}|�|d�}t|�dk rBq |�||�}|D ],}	|	jj	|	j
+f}
+|�|
+d�|	j|  ||
+< qRq g }|�� D ]<\\}}}t|�dk r�q�|j�|�}|�t|||tj�� q�|S )N�globalg        g�����ư>g:�0�yE>)r   �predict�featuresr   �items�get�abs�generate_orders�
+instrument�symbol�side�quantity�instruments�appendr   r   �MARKET)r   r   r   �weightsZ
+agg_orders�name�start�wZstrategy_orders�order�keyZfinal_ordersr   r   �qty�instr   r   r   r      s&    �z"RegimeMetaStrategy.generate_ordersN)�__name__�
+__module__�__qualname__r   �strr	   r   r   r   r   r   r   r   r   r   r   r   r
+   
+   s   	�r
+   N)�typingr   r   �domain.market_stater   �domain.ordersr   r   �domain.positionsr   �models.baser   �strategies.baser	   r
+   r   r   r   r   �<module>   s   
+
+--- File: strategies\__pycache__\ML_meanreversion.cpython-39.pyc ---
+a
+    ��biy  �                   @   sl   d dl mZ d dlmZ d dlmZ d dlmZ d dlm	Z	 d dl
+mZ d dl mZmZ G dd	� d	e�Zd
+S )�    )�Order)�	Portfolio)�MarketSnapshot)�Strategy)�Model)�List)�	OrderSide�	OrderTypec                   @   s4   e Zd Zeeed�dd�Zeeee	 d�dd�Z
+dS )�MLBasedMeanReversionStrategy��model�	min_score�notional_per_tradec                 C   s   || _ || _|| _d S )Nr   )�selfr   r   r   � r   �BC:\Users\ravig\quant\TradingSystems\strategies\ML_meanreversion.py�__init__   s    z%MLBasedMeanReversionStrategy.__init__)�state�	portfolio�returnc                 C   s�   | j �|j�}g }|�� D ]h\}}t|�| jk r2q|j| }| jt|� | }|dkr\tj	ntj
+}	|j| }
+|�t|
+|	|tj�� q|S )Nr   )r   �predict�features�items�absr   �pricesr   r   �BUY�SELL�instruments�appendr   r	   �MARKET)r   r   r   �scores�orders�symbol�score�price�qty�side�instr   r   r   �generate_orders   s    
+
+z,MLBasedMeanReversionStrategy.generate_ordersN)�__name__�
+__module__�__qualname__r   �floatr   r   r   r   r   r(   r   r   r   r   r
+   
+   s   �r
+   N)�domain.ordersr   �domain.positionsr   �domain.market_stater   �strategies.baser   �models.baser   �typingr   r   r	   r
+   r   r   r   r   �<module>   s   
+
+--- File: strategies\__pycache__\momentum.cpython-39.pyc ---
+a
+    � oiI  �                   @   s\   d dl mZ d dlmZ d dlmZmZmZ d dlm	Z	m
+Z
+ d dlmZ G dd� de�ZdS )	�    )�List)�MarketSnapshot)�Order�	OrderSide�	OrderType)�	Portfolio�Position)�Strategyc                   @   s*   e Zd Zeed�dd�Zed�dd�ZdS )�RuleBasedMomentumStrategy��	threshold�notionalc                 C   s   || _ || _d S )Nr   )�selfr   r   � r   �:C:\Users\ravig\quant\TradingSystems\strategies\momentum.py�__init__   s    z"RuleBasedMomentumStrategy.__init__)�statec           	      C   s�   g }|j �� D ]�\}}|�d�}|d u r*q|j�|�}|j�|�}|d u s|d u rTq|| jkr�| j| }|�t|t	j
+tj|�� q|| j k r| j| }|�t|t	j
+tj|�� q|S )N�momentum)�features�items�get�prices�instrumentsr   r   �appendr   r   �MARKETr   �BUY�SELL)	r   r   �orders�symbol�feats�mom�price�inst�qtyr   r   r   �generate_orders   s     
+
+
+
+z)RuleBasedMomentumStrategy.generate_ordersN)�__name__�
+__module__�__qualname__�floatr   r   r$   r   r   r   r   r
+   	   s   r
+   N)�typingr   �domain.market_stater   �domain.ordersr   r   r   �domain.positionsr   r   �strategies.baser	   r
+   r   r   r   r   �<module>   s   
+
+--- File: tests\test_strategies.py ---
+import pytest 
+from domain.instruments import Instrument, InstrumentType
+from domain.market_state import MarketSnapshot
+from domain.positions import Portfolio
+from strategies.momentum import RuleBasedMomentumStrategy
+import datetime
+
+def test_rule_based_momentum_strategy():
+    instrument = Instrument(symbol="BTCUSDT", instrument_type=InstrumentType.SPOT, exchange="BACKTEST")
+    state = MarketSnapshot(
+        timestamp=datetime.utcnow(),
+        prices={"BTCUSDT": 50000.0},
+        features={"BTCUSDT": {"momentum": 0.05}},
+        instruments={"BTCUSDT": instrument},
+    )
+    portfolio = Portfolio(cash=100000.0, positions={})
+    start = RuleBasedMomentumStrategy(momentum_entry=0.03, momentum_exit=0.01, notional_per_trade=10000.0)
+    orders = start.generate_orders(state, portfolio)
+    assert len(orders) == 1
+    assert orders[0].side.value == "BUY"
+    assert abs(orders[0].quantity - 0.2) < 1e

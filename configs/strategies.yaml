@@ -1,0 +1,32 @@
+momentum:
+  threshold: 0.0
+  notional: 1000
+
+mean_rev:
+  z_entry: 2.0
+  z_exit: 0.5
+  notional: 1000
+
+ML_mean_rev:
+  model_path: models/mean_rev_rf.pkl
+  feature_names:
+    - mom
+    - vol
+  min_score: 0.1
+  notional: 1000
+
+regime_model:
+  model_path: models/regime_classifier.pkl
+  feature_names:
+    - mom
+    - vol
+    - volatility
+  threshold: 0.5
+  notional: 1000
+
+meta_strategy:
+  active_strategies:
+    - momentum
+    - mean_rev
+    - ML_mean_rev
+  default_strategy: momentum
